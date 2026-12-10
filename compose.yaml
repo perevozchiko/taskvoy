@@ -1,0 +1,11 @@
+services:
+  taskvoy:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    # Только этот компьютер. Наружу — через прокси с HTTPS.
+    ports: ["127.0.0.1:8700:8700"]
+    volumes: ["data:/data"]
+
+volumes:
+  data:

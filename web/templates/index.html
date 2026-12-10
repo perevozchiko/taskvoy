@@ -1,0 +1,29 @@
+{{template "head" "Taskvoy"}}
+<header>
+  <h1>Taskvoy</h1>
+  <a class="button" href="/tasks/new">Новая задача</a>
+</header>
+<div hx-get="/tasks" hx-trigger="every 5s">{{template "list" .}}</div>
+{{template "foot"}}
+
+{{define "list"}}
+{{- range .}}
+<section>
+  <h2>{{.Name}} <span>{{len .Tasks}}</span></h2>
+  <ul>
+    {{- range .Tasks}}
+    <li>
+      <a class="row {{.Status}}" href="/tasks/{{.ID}}">
+        <span class="title">{{.Title}}</span>
+        <span class="meta">
+          {{- if needsHuman .}}<b>ждёт вас</b> · {{else if and (eq .Status "doing") .Attempts}}<b>возвращена</b> · {{end -}}
+          {{- with .Agent}}{{.}} · {{end}}{{ago .UpdatedAt}}</span>
+      </a>
+    </li>
+    {{- end}}
+  </ul>
+</section>
+{{- else}}
+<p class="empty">Задач пока нет. Создайте первую здесь или напишите боту в Telegram.</p>
+{{- end}}
+{{end}}

@@ -1,0 +1,37 @@
+{{template "head" (or .Title "Новая задача")}}
+<header>
+  <a href="/">← Все задачи</a>
+  {{if .ID}}<span class="meta">#{{.ID}}</span>{{end}}
+</header>
+<form method="post" action="{{if .ID}}/tasks/{{.ID}}{{else}}/tasks{{end}}">
+  {{with .Error}}<p class="error" role="alert">{{.}}</p>{{end}}
+  <label>Название
+    <input name="title" value="{{.Title}}" required{{if not .ID}} autofocus{{end}}>
+  </label>
+  <label>Описание
+    <textarea name="description" rows="5">{{.Description}}</textarea>
+  </label>
+  <label>Что считается готовым
+    <textarea name="criteria" rows="3" placeholder="По одному критерию на строку">{{.Criteria}}</textarea>
+  </label>
+  {{if .ID}}
+  <label>Статус
+    <select name="status">
+      {{$current := .Status}}{{range .Statuses}}<option value="{{.Status}}"{{if eq .Status $current}} selected{{end}}>{{.Name}}</option>{{end}}
+    </select>
+  </label>
+  <input type="hidden" name="was" value="{{.Status}}">
+  {{end}}
+  <button class="button">{{if .ID}}Сохранить{{else}}Создать{{end}}</button>
+</form>
+{{if .ID}}<div hx-get="/tasks/{{.ID}}/report" hx-trigger="every 5s">{{template "report" .}}</div>{{end}}
+{{template "foot"}}
+
+{{define "report"}}
+<p class="meta state {{.Status}}">
+  {{statusName .Status}}{{if needsHuman .Task}} · <b>ждёт вашего решения</b>{{end}}
+  {{- with .Agent}} · исполнитель: {{.}}{{end}}
+  {{- with .Author}} · автор: {{.}}{{end}} · {{ago .UpdatedAt}}</p>
+{{with .Review}}<section><h2>Проверка</h2><div class="text">{{.}}</div></section>{{end}}
+{{with .Result}}<section><h2>Отчёт</h2><div class="text">{{.}}</div></section>{{end}}
+{{end}}
