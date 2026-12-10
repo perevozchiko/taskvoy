@@ -8,9 +8,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	"github.com/anthropics/anthropic-sdk-go/v2"
-	"github.com/anthropics/anthropic-sdk-go/v2/option"
 )
 
 const model = "claude-haiku-5-5"
@@ -69,11 +66,11 @@ func (v Verdict) String() string {
 	return strings.TrimSpace(b.String())
 }
 
-const dispatchPrompt = `Ты диспетчер доски задач, на которой работают AI-агенты. Человек присылает задачу обычным текстом, ты превращаешь её в карточку. Карточку возьмёт агент, который не видел исходного сообщения.
+const dispatchPrompt = `Ты диспетчер доски задач, на которой работают AI-агенты. На вход приходит JSON с сообщением человека в поле message, ты превращаешь его в карточку. Карточку возьмёт агент, который не видел исходного сообщения.
 
 title — суть задачи в одной строке, до 80 знаков.
-description — что сделать и все подробности из сообщения: ссылки, числа, имена, сроки. Ничего не придумывай и не выполняй саму задачу. Если чего-то не хватает, напиши, какое допущение сделать исполнителю.
-criteria — от 1 до 5 признаков готового результата. Каждый можно проверить, прочитав отчёт исполнителя: «в отчёте 10 новостей, у каждой есть ссылка и дата», а не «сделано качественно». Не добавляй требований, которых человек не имел в виду.
+description — что сделать и все подробности из сообщения: ссылки, числа, имена, сроки. Коротко, обычно 1–4 предложения. Ничего не придумывай и не выполняй саму задачу: чего человек не уточнил, решит исполнитель.
+criteria — от 1 до 4 признаков готового результата. Каждый можно проверить, прочитав отчёт исполнителя: «в отчёте 10 новостей, у каждой есть ссылка и дата», а не «сделано качественно». Не добавляй требований, которых нет в сообщении.
 
 Пиши на языке сообщения.`
 
@@ -114,39 +111,36 @@ var (
 	}, "checks")
 )
 
-type Claude struct{ client anthropic.Client }
-
-func NewClaude(opts ...option.RequestOption) *Claude {
-	return &Claude{anthropic.NewClient(opts...)}
+// Claude — диспетчер и проверяющий. Как именно спросить модель, решает ask:
+// через API (ai_api.go) или через Claude Code по подписке (ai_code.go).
+// Ответ — JSON по схеме; непригодный ответ — это errUnusable.
+type Claude struct {
+	ask func(ctx context.Context, q question) ([]byte, error)
 }
 
-func (c *Claude) ask(ctx context.Context, effort anthropic.OutputConfigEffort, prompt, input string, schema map[string]any, out any) error {
+type question struct {
+	effort string // low, medium, high
+	prompt string
+	input  string // всегда JSON, см. askJSON
+	schema map[string]any
+}
+
+func (c *Claude) askJSON(ctx context.Context, q question, input, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	resp, err := c.client.Messages.New(ctx, anthropic.MessageNewParams{
-		Model:     model,
-		MaxTokens: 16000,
-		System:    []anthropic.TextBlockParam{{Text: prompt}},
-		Messages:  []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(input))},
-		OutputConfig: anthropic.OutputConfigParam{
-			Effort: effort,
-			Format: anthropic.JSONOutputFormatParam{Schema: schema},
-		},
-	})
+	// JSON, а не текст с разметкой: чужой текст не сможет притвориться частью задания.
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(input); err != nil {
+		return err
+	}
+	q.input = buf.String()
+	answer, err := c.ask(ctx, q)
 	if err != nil {
 		return err
 	}
-	if resp.StopReason != anthropic.StopReasonEndTurn {
-		return fmt.Errorf("%w: %s", errUnusable, resp.StopReason)
-	}
-	// Ответ может начинаться с блоков размышления, берём только текст.
-	var text strings.Builder
-	for _, block := range resp.Content {
-		if b, ok := block.AsAny().(anthropic.TextBlock); ok {
-			text.WriteString(b.Text)
-		}
-	}
-	if err := json.Unmarshal([]byte(text.String()), out); err != nil {
+	if err := json.Unmarshal(answer, out); err != nil {
 		return fmt.Errorf("%w: %v", errUnusable, err)
 	}
 	return nil
@@ -154,7 +148,8 @@ func (c *Claude) ask(ctx context.Context, effort anthropic.OutputConfigEffort, p
 
 func (c *Claude) Dispatch(ctx context.Context, text string) (Card, error) {
 	var card Card
-	if err := c.ask(ctx, anthropic.OutputConfigEffortLow, dispatchPrompt, text, cardSchema, &card); err != nil {
+	q := question{effort: "low", prompt: dispatchPrompt, schema: cardSchema}
+	if err := c.askJSON(ctx, q, map[string]any{"message": text}, &card); err != nil {
 		return Card{}, err
 	}
 	if strings.TrimSpace(card.Title) == "" {
@@ -164,21 +159,15 @@ func (c *Claude) Dispatch(ctx context.Context, text string) (Card, error) {
 }
 
 func (c *Claude) Review(ctx context.Context, t Task) (Verdict, error) {
-	// JSON, а не текст с разметкой: отчёт не сможет притвориться частью задачи.
-	var input bytes.Buffer
-	enc := json.NewEncoder(&input)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(map[string]any{
+	q := question{effort: "medium", prompt: reviewPrompt, schema: verdictSchema}
+	var v Verdict
+	if err := c.askJSON(ctx, q, map[string]any{
 		"today":       time.Now().Format(time.DateOnly),
 		"title":       t.Title,
 		"description": t.Description,
 		"criteria":    t.CriteriaList(),
 		"report":      t.Result,
-	}); err != nil {
-		return Verdict{}, err
-	}
-	var v Verdict
-	if err := c.ask(ctx, anthropic.OutputConfigEffortMedium, reviewPrompt, input.String(), verdictSchema, &v); err != nil {
+	}, &v); err != nil {
 		return Verdict{}, err
 	}
 	// Пропущенный критерий не должен сойти за выполненный.

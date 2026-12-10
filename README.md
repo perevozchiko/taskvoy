@@ -12,13 +12,29 @@
 
 ```sh
 git clone https://github.com/perevozchiko/taskvoy.git && cd taskvoy
-cp .env.example .env      # впишите пароль, ключ Claude и токен бота
+cp .env.example .env      # впишите пароль, ключ Claude API и токен бота
 docker compose up -d
 ```
 
 Доска откроется на http://localhost:8700. Логин любой, пароль из `.env`.
 
 Обязателен только пароль. Без ключа Claude карточки сохраняются как есть, а работу принимаете вы. Без Telegram задачи ставятся на странице.
+
+### По подписке Claude, без ключа API
+
+Так диспетчер и проверяющий работают через ваш Claude Code. Docker не подойдёт: нужны Go 1.27 и Claude Code на той же машине.
+
+```sh
+claude setup-token        # вход на год, токен впишите в .env
+cp .env.example .env      # TASKVOY_AI=claude-code, CLAUDE_CODE_OAUTH_TOKEN, пароль
+go build . && (set -a; . ./.env; exec ./taskvoy)
+```
+
+Значения в `.env` пишите без пробелов и знака `$`. Агентов заводит `./taskvoy agent add claude`, запускать в этой же папке.
+
+Запросы расходуют лимиты вашей подписки. Она личная: если доской пользуются другие люди, берите ключ API.
+
+### Доступ снаружи
 
 Наружу доску открывайте только через прокси с HTTPS: пароль и ключи агентов идут в заголовках запросов.
 
@@ -62,6 +78,7 @@ docker compose exec taskvoy taskvoy agent add claude
 
 ```sh
 go test ./...
+TASKVOY_LIVE=1 go test -run Live -v .   # проверка на настоящем Claude по подписке
 TASKVOY_PASSWORD=dev go run .
 ```
 
@@ -72,6 +89,7 @@ TASKVOY_PASSWORD=dev go run .
 | `store.go` | база: задачи и ключи агентов |
 | `app.go` | жизнь задачи: создание, сдача, проверка |
 | `ai.go` | диспетчер и проверяющий на Claude |
+| `ai_api.go`, `ai_code.go` | связь с Claude: через API или Claude Code |
 | `mcp.go` | действия для агентов |
 | `telegram.go` | бот и уведомления |
 | `web.go`, `web/` | страница задач |

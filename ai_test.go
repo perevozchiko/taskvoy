@@ -32,7 +32,7 @@ func fakeClaude(t *testing.T, status int, stop, answer string) (*Claude, *map[st
 		})
 	}))
 	t.Cleanup(srv.Close)
-	return NewClaude(option.WithBaseURL(srv.URL), option.WithAPIKey("test"), option.WithMaxRetries(0)), &request
+	return NewClaudeAPI(option.WithBaseURL(srv.URL), option.WithAPIKey("test"), option.WithMaxRetries(0)), &request
 }
 
 func dig(v any, path ...string) any {

@@ -75,19 +75,35 @@ func agentCommand(ctx context.Context, store *Store, args []string) error {
 	return errors.New(usage)
 }
 
+// newAI выбирает, через что работать с Claude: подписку, API или ничего.
+func newAI() (AI, error) {
+	switch mode := os.Getenv("TASKVOY_AI"); mode {
+	case "claude-code":
+		return NewClaudeCode("claude")
+	case "":
+	default:
+		return nil, fmt.Errorf("TASKVOY_AI: не знаю %q, можно claude-code", mode)
+	}
+	if env("ANTHROPIC_API_KEY", env("ANTHROPIC_AUTH_TOKEN", os.Getenv("ANTHROPIC_PROFILE"))) != "" {
+		return NewClaudeAPI(), nil
+	}
+	return nil, nil
+}
+
 func serve(ctx context.Context, store *Store) error {
 	password := os.Getenv("TASKVOY_PASSWORD")
 	if password == "" {
 		return errors.New("задайте пароль от доски в TASKVOY_PASSWORD")
 	}
 
-	app := NewApp(store, nil)
-	if env("ANTHROPIC_API_KEY", env("ANTHROPIC_AUTH_TOKEN", os.Getenv("ANTHROPIC_PROFILE"))) != "" {
-		app.ai = NewClaude()
-	} else {
-		slog.Warn("нет ключа Claude: карточки без обработки, проверяет человек")
+	ai, err := newAI()
+	if err != nil {
+		return err
 	}
-
+	if ai == nil {
+		slog.Warn("Claude не настроен: карточки без обработки, проверяет человек")
+	}
+	app := NewApp(store, ai)
 	if token := os.Getenv("TELEGRAM_BOT_TOKEN"); token != "" {
 		owner, err := strconv.ParseInt(env("TELEGRAM_CHAT_ID", "0"), 10, 64)
 		if err != nil {
@@ -106,7 +122,7 @@ func serve(ctx context.Context, store *Store) error {
 	go app.RunReviewer(ctx)
 
 	srv := &http.Server{
-		Addr:              env("TASKVOY_ADDR", ":8700"),
+		Addr:              env("TASKVOY_ADDR", "127.0.0.1:8700"),
 		Handler:           app.Handler(password),
 		ReadHeaderTimeout: 10 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
